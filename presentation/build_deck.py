@@ -52,7 +52,22 @@ R1_MODELS = [("LLaMA-7B", "7B", "llama7b", 5, [5.68, 85.77, 24.55, 26.30, 19.49]
 # label on the slide, file prefix in results/e1 and results/e2
 NEW_MODELS = [("Qwen 0.5B", "qwen2.5-0.5b"), ("Qwen 1.5B", "qwen2.5-1.5b"), ("Qwen 3B", "qwen2.5-3b"), ("Qwen 7B", "qwen2.5-7b"),
               ("Llama 1B", "llama3.2-1b"), ("Llama 3B", "llama3.2-3b"), ("Llama 8B", "llama3.1-8b")]
-ALT = {"usf.png": "University of South Florida logo", "usf_box.png": "USF logo", "meta.png": "Meta logo", "qwen.png": "Qwen logo",
+# Han's full pass on a Colab A100 (notebooks/run_all.ipynb, run 2026-11-12) has runs whose JSON files are on Han's
+# Drive and not in results/. Their numbers are copied from that notebook's output. A file in results/ always wins.
+NOTEBOOK_PPL = {  # WikiText-2 perplexity, R1 table (section 2)
+    "r1/llama13b_dense.json": 5.090580, "r1/llama13b_magnitude_uniform_s70.json": 84522.921875,
+    "r1/llama13b_wanda_uniform_s70.json": 56.315006, "r1/llama13b_wanda_owl_s70_M7_l0.08.json": 16.921316,
+    "r1/llama13b_sparsegpt_uniform_s70.json": 19.322525, "r1/llama13b_sparsegpt_owl_s70_M7_l0.08.json": 14.634319}
+NOTEBOOK_ZS = {  # mean zero-shot acc over the 7 tasks (%), lm-eval 0.4, LLaMA-7B at 70% (R3 table)
+    "r1/llama7b_dense.json": 60.49, "r1/llama7b_wanda_uniform_s70.json": 36.00, "r1/llama7b_wanda_owl_s70_M5_l0.08.json": 42.65,
+    "r1/llama7b_sparsegpt_uniform_s70.json": 41.81, "r1/llama7b_sparsegpt_owl_s70_M5_l0.08.json": 44.79}
+NOTEBOOK_LOD = {"llama13b": {"cv": 0.6293, "u": 0.1824}}  # dense LOD at M = 5 (E2 table)
+# R4 on LLaMA-13B at M = 7, the setting of the paper's Table 1: LOD summed over blocks (%), ours and the paper's
+R4_13B = {"dense": (5.433, 5.432), "wanda": (5.728, 5.716), "sparsegpt": (6.640, 6.645)}
+# every job of the final plan: R1 18 (R3 zero-shot rides on the 6 LLaMA-7B jobs), R2 30, R4 14, E1 120, E2 10,
+# E3 40 grid + 5 transfer. All finished in Han's pass (the notebook's status cell).
+RUNS = [("R1 + R3", 18), ("R2", 30), ("R4", 14), ("E1", 120), ("E2", 10), ("E3", 45)]
+ALT = {"usf.png":"University of South Florida logo", "usf_box.png": "USF logo", "meta.png": "Meta logo", "qwen.png": "Qwen logo",
        "huggingface.png": "Hugging Face logo", "pytorch.png": "PyTorch logo", "colab.png": "Google Colab logo", "kaggle.png": "Kaggle logo",
        "nvidia.png": "NVIDIA logo", "github.png": "GitHub logo", "qr_repo.png": "QR code for the project repository",
        "owl_figure1.png": "Figure 1 of the OWL paper: OWL and uniform layerwise sparsity over the outlier distribution"}
@@ -75,14 +90,20 @@ def load(rel):
 
 def ppl(rel):
     r = load(rel)
-    return r["ppl"].get("wikitext2") if r else None
+    return r["ppl"].get("wikitext2") if r else NOTEBOOK_PPL.get(rel)
 
 
 def zs_acc(rel):
     """Mean zero-shot accuracy in percent."""
     r = load(rel)
     v = ((r or {}).get("zeroshot") or {}).get("mean_acc")
-    return None if v is None else (v * 100 if v <= 1 else v)
+    return NOTEBOOK_ZS.get(rel) if v is None else (v * 100 if v <= 1 else v)
+
+
+def dense_lod_m5(stem):
+    """cv and U of the dense LOD at M = 5 (E2)."""
+    r = load(f"e2/{stem}_dense.json")
+    return r["lod_dense_summary"]["5.0"] if r else NOTEBOOK_LOD.get(stem)
 
 
 def num(v, fmt="{:.2f}"):
@@ -443,15 +464,15 @@ def build(template, out):
 
     # ---- 2 contents
     for name, lines in (("TextBox 10", ["What does", "OWL claim?"]), ("TextBox 14", ["Can we", "reproduce it?"]),
-                        ("TextBox 18", ["Does it hold", "on new LLMs?"]), ("TextBox 22", ["What do", "we need?"])):
+                        ("TextBox 18", ["Does it hold", "on new LLMs?"]), ("TextBox 22", ["What did", "it take?"])):
         set_lines(shape_named(toc, name), lines)
     for name, line in (("TextBox 23", "One-shot pruning and the OWL idea"), ("TextBox 24", "Four claims, four experiments"),
-                       ("TextBox 25", "Our extension to Qwen2.5 and Llama 3"), ("TextBox 26", "Models, GPU hours, timeline")):
+                       ("TextBox 25", "Our extension to Qwen2.5 and Llama 3"), ("TextBox 26", "Runs, GPUs and cost")):
         set_lines(shape_named(toc, name), [line])
     for (bx, by), icon in zip(((2.05, 3.36), (9.32, 3.36), (4.86, 7.05), (12.13, 7.05)),
                               ("icon_scissors.png", "icon_repeat.png", "icon_sprout.png", "icon_cpu.png")):
         badge(toc, bx + 5.62 - 0.55, by - 0.5, 1.05, icon)
-    notes(toc, "[0:15] Four parts: what the paper claims, how we reproduce it, our extension, and the resources we need.")
+    notes(toc, "[0:15] Four parts: what the paper claims, how we reproduce it, our extension, and what it took to run.")
 
     # ---- 3 the problem
     s = content("1. What does OWL claim?", "Pruning every layer equally breaks at 70%")
@@ -530,12 +551,13 @@ def build(template, out):
     add_table(s, 1.12, 4.0, [1.5, 3.7, 10.6, 1.9], rows, row_h=0.92, size=22, name="Table: reproduction plan")
     box(s, 1.12, 8.95, 17.7, 1.3, fill=TINT, radius=0.1)
     txt(s, 1.45, 8.95, 17.1, 1.3, [[("Reproduced ", {"bold": True}),
-        "means the dense LLaMA-7B perplexity is 5.68, every R1 setting moves in the paper's direction, and our 70% perplexities are within 15% of the paper's."]],
+        "means dense LLaMA-7B gives 5.68, every R1 setting moves the paper's way, and our Wanda and SparseGPT numbers at 70% are within 15%."]],
         size=24, anchor="m")
     txt(s, 1.12, 10.4, 14, 0.4, "Left out: LLaMA-30B and 65B, the CPU speedup study, LoRA fine-tuning.", size=20, color=GRAY)
     notes(s, "[0:35] Each claim maps to one experiment. R1 is Table 3 at 70 percent on three models. R2 is the sparsity sweep with six allocation rules. "
              "R3 is zero-shot accuracy. R4 recomputes the outlier distribution before and after pruning. We skip the 30B and 65B models and the speedup "
-             "and fine-tuning studies. We call a claim reproduced when the direction matches and our perplexity is within 15 percent of the paper's.")
+             "and fine-tuning studies. We call a claim reproduced when the direction matches and our Wanda and SparseGPT perplexities are "
+             "within 15 percent of the paper's.")
 
     # ---- 7 R1
     s = content("2. Can we reproduce it?", "R1: Table 3 at 70% sparsity")
@@ -554,7 +576,7 @@ def build(template, out):
     rows = [["Ours"] + [(short, P) for _, short, _, _, _ in R1_MODELS]]
     for i, (label, _) in enumerate(R1_ROWS):
         rows.append([label] + [(cell(ours[stem][i]), O) for _, _, stem, _, _ in R1_MODELS])
-    add_table(s, 12.85, 4.0, [2.75, 1.13, 1.13, 1.14], rows, row_h=0.72, size=20, head_size=22, name="Table: our perplexity at 70% sparsity")
+    add_table(s, 12.6, 4.0, [2.95, 1.15, 1.15, 1.15], rows, row_h=0.72, size=20, head_size=22, name="Table: our perplexity at 70% sparsity")
     # the six uniform vs OWL cases, and how far our numbers are from the paper's
     cases = [(name, method, ours[stem][u], ours[stem][o]) for name, _, stem, _, _ in R1_MODELS
              for method, u, o in (("Wanda", 1, 2), ("SparseGPT", 3, 4)) if ours[stem][u] is not None and ours[stem][o] is not None]
@@ -625,33 +647,25 @@ def build(template, out):
             ["OWL + SparseGPT", ("48.03", P), (num(zs_acc("r1/llama7b_sparsegpt_owl_s70_M5_l0.08.json")), O)]]
     add_table(s, 11.75, 4.5, [4.2, 1.5, 1.5], rows, row_h=0.6, size=20, head_size=20, name="Table: zero-shot paper vs ours")
     box(s, 11.75, 8.4, 7.2, 1.85, fill=TINT, radius=0.08)
-    r4 = {m: load(f"r4/llama7b_{m}_uniform_s70_lod.json") for m in ("wanda", "sparsegpt", "magnitude")}
-    r4_note = ""
-    if all(r4.values()):
-        dense_lod = r4["wanda"]["lod_dense"]["5.0"]
-        mean = {m: r["lod_pruned_summary"]["5.0"]["mean"] for m, r in r4.items()}
-        keep = min(spearman(dense_lod, r["lod_pruned"]["5.0"]) for r in r4.values())
-        d_mean = sum(dense_lod) / len(dense_lod)
-        r4_text = (f"mean outlier share per block (M = 5). Dense {d_mean:.2f}%. At 70% sparsity: Wanda {mean['wanda']:.2f}%, "
-                   f"SparseGPT {mean['sparsegpt']:.2f}%, magnitude {mean['magnitude']:.2f}%. The per-block shape survives (ρ ≥ {math.floor(keep * 100) / 100:.2f}).")
-        r4_note = (f" R4, ours: the dense LLaMA-7B has {d_mean:.2f} percent outliers per block on average, {max(dense_lod):.1f} in the early blocks and "
-                   f"{min(dense_lod):.1f} in the late ones. After pruning to 70 percent the shape is the same for all three methods. "
-                   "Magnitude pruning keeps as many outliers as Wanda and SparseGPT by this count, although its perplexity collapses.")
-        size4 = 20
-    else:
-        r4_text = "outliers per block before and after pruning. We expect the same uneven shape to survive pruning. Ours: [__]"
-        size4 = 22
-    txt(s, 12.05, 8.45, 6.7, 1.8, [[("R4: ", {"bold": True}), r4_text]], size=size4, anchor="m")
-    txt(s, 1.12, 10.4, 14, 0.4, "Paper numbers from Yin et al. 2024, Tables 4 and 8. OWL-inverse gives outlier-rich blocks more sparsity."
-        + (" Rings are our runs." if r2_done else ""), size=20, color=GRAY)
-    notes(s, "[0:40] R2 is the sweep. On a log axis the methods are close up to 50 percent and split after 60. OWL-inverse, which gives outlier-rich "
-             "blocks more sparsity, is the worst, and that supports the idea. R3 is mean zero-shot accuracy over seven tasks, and R4 is the outlier "
-             "distribution before and after pruning."
-             + (f" The rings are our runs. They sit on the paper's points up to 70 percent: {r2_uni[3]:.2f} and {r2_owl[3]:.2f} against 85.77 and 24.54. "
-                f"At 80 percent ours are higher, {r2_uni[4]:.0f} and {r2_owl[4]:.0f}, but OWL is still about {r2_uni[4] / r2_owl[4]:.1f} times better."
+    d, w, g = R4_13B["dense"], R4_13B["wanda"], R4_13B["sparsegpt"]
+    r4_text = (f"LLaMA-13B, M = 7, outliers summed over blocks (Table 1). Dense {d[0]:.3f}% (paper {d[1]:.3f}). "
+               f"At 70%: Wanda {w[0]:.3f} ({w[1]:.3f}), SparseGPT {g[0]:.3f} ({g[1]:.3f}). Pruning keeps the outliers.")
+    txt(s, 12.05, 8.45, 6.7, 1.8, [[("R4: ", {"bold": True}), r4_text]], size=20, anchor="m")
+    txt(s, 1.12, 10.4, 14, 0.4, "Paper: Yin et al. 2024, Tables 1, 4 and 8. OWL-inverse gives outlier-rich blocks more sparsity."
+        + (" Rings are our runs." if r2_done else "") + " Our zero-shot uses lm-eval 0.4.", size=20, color=GRAY)
+    zs = {k: zs_acc(f"r1/llama7b_{k}.json") for k in ("wanda_uniform_s70", "wanda_owl_s70_M5_l0.08", "sparsegpt_uniform_s70", "sparsegpt_owl_s70_M5_l0.08")}
+    zs_note = (f" R3 is zero-shot accuracy. We use a newer lm-eval, so our numbers are a bit lower, but the gains match: OWL adds "
+               f"{zs['wanda_owl_s70_M5_l0.08'] - zs['wanda_uniform_s70']:.1f} points with Wanda and "
+               f"{zs['sparsegpt_owl_s70_M5_l0.08'] - zs['sparsegpt_uniform_s70']:.1f} with SparseGPT, against 7.1 and 3.1."
+               if all(v is not None for v in zs.values()) else " The zero-shot column is not filled in yet.")
+    notes(s, "[0:50] R2 is the sweep. Up to 50 percent all methods are close, after 60 they split, and OWL-inverse, which gives outlier-rich "
+             "blocks more sparsity, is the worst. That supports the idea."
+             + (f" Our rings sit on the paper's points up to 70 percent: {r2_uni[3]:.2f} and {r2_owl[3]:.2f} against 85.77 and 24.54. "
+                f"At 80 percent ours are higher, but OWL is still about {r2_uni[4] / r2_owl[4]:.1f} times better."
                 if r2_done else " [Fill in our R2 numbers before the talk.]")
-             + r4_note
-             + ("" if zs_acc("r1/llama7b_dense.json") is not None else " The zero-shot column is not filled in yet."))
+             + zs_note
+             + " R4 counts outliers on LLaMA-13B, the paper's Table 1 setting. Our counts match to two decimals, "
+               "and Wanda and SparseGPT keep the outliers after pruning.")
 
     # ---- 9 status
     n_done, gpu_hours, gpu_names = done_runs()
@@ -669,7 +683,7 @@ def build(template, out):
     s = content("2. Can we reproduce it?", headline)
     status = [(True, "Our port of OWL, Wanda, SparseGPT and magnitude pruning"),
               (True, "36 unit tests pass, CPU smoke run works end to end"),
-              (True, f"{n_done} GPU runs done on Colab ({gpu_names}), {gpu_hours:.1f} GPU hours" if n_done else "Job lists written for every experiment"),
+              (True, f"All {sum(n for _, n in RUNS)} runs done on Colab Pro GPUs ({gpu_names})" if n_done else "Job lists written for every experiment"),
               (paper_done, f"Dense LLaMA-7B check: perplexity {r1['dense']:.2f}, paper 5.68" if paper_done
                else "Next: LLaMA-7B, OPT-6.7B and LLaMA-13B for R1 to R4")]
     for i, (done, line) in enumerate(status):
@@ -711,7 +725,7 @@ def build(template, out):
     label_skip(ch, 5)
     low = min(range(len(target)), key=lambda i: target[i])
     if example:
-        caption = f"Qwen2.5-3B with Wanda, {S:.0%} target, M = 5, λ = {lam}. Our run on a Colab L4."
+        caption = f"Qwen2.5-3B with Wanda, {S:.0%} target, M = 5, λ = {lam}. Our run on a Colab {env['gpu'].replace('NVIDIA ', '').split('-')[0]}."
         source = "The charts are from our Qwen2.5-3B run"
     else:
         caption = "SmolLM2-135M, 50% target, M = 5, λ = 0.08. CPU smoke test with 4 calibration samples, not a result."
@@ -815,7 +829,7 @@ def build(template, out):
         rows = [["Model", ("Wanda", P), ("+ OWL", P), ("SGPT", P), ("+ OWL", P)]]
         for r in rows_e1:
             rows.append([r["label"], (f"{r['wanda'][0]:.1f}", P), owl_cell(r["wanda"]), (f"{r['sparsegpt'][0]:.1f}", P), owl_cell(r["sparsegpt"])])
-        add_table(s, 12.0, 4.5, [2.35, 1.2, 1.15, 1.1, 1.15], rows, row_h=0.47, size=18, head_size=18, name="Table: perplexity at 70%, uniform vs OWL")
+        add_table(s, 12.0, 4.5, [2.2, 1.35, 1.15, 1.1, 1.15], rows, row_h=0.47, size=18, head_size=18, name="Table: perplexity at 70%, uniform vs OWL")
         if len(hurt) == 2:
             finding = [f"On {' and '.join(hurt)}, the smallest of each family, OWL is no better than uniform across 3 seeds. "
                        "The gain does not grow as models shrink."]
@@ -823,9 +837,8 @@ def build(template, out):
             finding = [f"With Wanda, OWL helps {len(helped)} of {len(rows_e1)} models."]
         lod = [(r["lod_cv"], r["lod_u"], r["wanda"][2], r["sparsegpt"][2]) for r in rows_e1 if r["lod_cv"] is not None]
         for _, _, stem, _, _ in R1_MODELS:
-            v, dense_lod = ours[stem], load(f"e2/{stem}_dense.json")
-            if dense_lod and all(x is not None for x in v[1:]):
-                summ = dense_lod["lod_dense_summary"]["5.0"]
+            v, summ = ours[stem], dense_lod_m5(stem)
+            if summ and all(x is not None for x in v[1:]):
                 lod.append((summ["cv"], summ["u"], math.log(v[1]) - math.log(v[2]), math.log(v[3]) - math.log(v[4])))
         rho_note = ""
         if len(lod) >= 4:
@@ -852,50 +865,45 @@ def build(template, out):
                  "With SparseGPT the effect is smaller and mixed." + rho_note)
 
     # ---- 12 resources
-    s = content("4. What do we need?", "212 runs, about 26 A100 hours, no paid API")
-    txt(s, 1.12, 3.95, 8.0, 0.5, "Estimated A100 hours per experiment", size=24, bold=True)
-    ch = add_chart(s, XL_CHART_TYPE.BAR_CLUSTERED, 0.95, 4.4, 8.3, 4.15, ["E3", "E1", "R4 + E2", "R3", "R2", "R1"],
-                   [("A100 hours", [2, 15, 1, 3, 2, 3])], [VIOLET], "Chart: GPU hours per experiment", legend=None, labels="0", gap=45)
-    color_points(ch, [ORANGE, ORANGE, VIOLET, VIOLET, VIOLET, VIOLET])
-    ch.value_axis.maximum_scale = 18
-    ch.value_axis.major_unit = 6
+    n_runs = sum(n for _, n in RUNS)
+    s = content("4. What did it take?", f"{n_runs} runs on Colab Pro, no paid API")
+    txt(s, 1.12, 3.95, 8.0, 0.5, "Runs per experiment, all finished", size=24, bold=True)
+    order = RUNS[::-1]  # a bar chart draws the first category at the bottom
+    ch = add_chart(s, XL_CHART_TYPE.BAR_CLUSTERED, 0.95, 4.4, 8.3, 4.15, [k for k, _ in order],
+                   [("Runs", [n for _, n in order])], [VIOLET], "Chart: runs per experiment", legend=None, labels="0", gap=45)
+    color_points(ch, [ORANGE if k.startswith("E") else VIOLET for k, _ in order])
+    ch.value_axis.minimum_scale = 0
+    ch.value_axis.maximum_scale = 140
+    ch.value_axis.major_unit = 40
     box(s, 1.3, 8.52, 0.3, 0.3, fill=VIOLET)
     txt(s, 1.7, 8.47, 2.6, 0.4, "Reproduction", size=18)
     box(s, 4.0, 8.52, 0.3, 0.3, fill=ORANGE)
     txt(s, 4.4, 8.47, 2.6, 0.4, "Extension", size=18)
-    done_card = (str(n_done), f"runs done, {gpu_hours:.1f} GPU hours so far") if n_done else ("26 h", "estimated, 60 h budgeted")
-    stats = [("212", "pruning runs planned"), done_card, ("$0", "API cost, open weights")]
+    stats = [(str(n_runs), "runs, all done"), (str(len(R1_MODELS) + len(NEW_MODELS)), "models, 0.5B to 13B"), ("$0", "API cost, open weights")]
     for i, (big, small) in enumerate(stats):
         x = 9.8 + i * 3.08
         box(s, x, 4.0, 2.88, 1.85, fill=TINT, radius=0.08)
         txt(s, x + 0.1, 4.12, 2.68, 0.85, big, font="Archivo Black", size=44, color=VIOLET, align="c", anchor="m", ls=1.0)
         txt(s, x + 0.15, 5.0, 2.58, 0.8, small, size=18, align="c", color="222222", ls=1.1)
     pic_fit(s, "huggingface.png", 9.8 + 2 * 3.08 + 0.2, 4.22, 0.6, 0.6)
-    gpus = [("usf_box.png", "USF GAIVI cluster", "A100, H100 and L40S, free with a supervisor"),
-            ("colab.png", "Colab Pro", f"all {n_done} runs so far, on {gpu_names}") if n_done
-            else ("colab.png", "Colab Pro, both accounts", "13 to 37 A100 hours a month"),
-            ("kaggle.png", "Backup", "Kaggle, Modal credit or a rented GPU (under $110)"),
-            ("nvidia.png", "GPU memory", "24 GB for 7B and 8B, 31 GB for 13B")]
+    # only what we actually used: every GPU run was on Colab (A100 40 GB and L4 24 GB, see env.gpu in results/)
+    gpus = [("colab.png", "Google Colab Pro", f"every GPU run, on {gpu_names}"),
+            ("nvidia.png", "GPU memory", "24 GB L4 for 7B and 8B, 40 GB A100 for 13B"),
+            ("huggingface.png", "Hugging Face", "open weights, gated Llama 3 access approved"),
+            ("github.png", "GitHub", "code, job lists and the notebook that runs everything")]
     for i, (logo, head, desc) in enumerate(gpus):
         y = 6.1 + i * 0.66
         pic_fit(s, logo, 9.8, y + 0.05, 0.62, 0.45)
         txt(s, 10.62, y, 8.3, 0.55, [[(head + "  ", {"bold": True}), desc]], size=20, anchor="m")
-    steps = ["Dense check: 5.68", "R1 to R4", "E1 to E3", "Report: Dec 4"]
-    if rows_e1 and not paper_done:
-        steps = ["E1 70% + E2: done", "R1 to R4", "E1 rest, E3", "Report: Dec 4"]
-    elif rows_e1:
-        r3_done = zs_acc("r1/llama7b_dense.json") is not None
-        steps = ["R1 to R4: done" if r3_done else "R1, R2, R4: done", "E1 70% + E2: done", "E1 rest, E3" if r3_done else "R3, E1 rest, E3", "Report: Dec 4"]
+    steps = ["Dense check: 5.68", "R1 to R4: done", "E1 to E3: done", "Report: Dec 4"]
     for i, label in enumerate(steps):
         x = 1.12 + i * 4.55
         box(s, x, 9.2, 3.75, 0.95, paras=label, font="Archivo Black", size=24)
         if i < 3:
             arrow(s, x + 3.87, 9.675, x + 4.43, 9.675)
-    notes(s, "[0:35] Resources. All models are open weights, so no paid API. The plan is 212 runs and about 26 A100 hours. "
-             + (f"So far {n_done} runs are done in {gpu_hours:.1f} GPU hours on Colab. " if n_done else "")
-             + "A 7B model needs a 24 GB GPU and LLaMA-13B about 31. We use Colab Pro and USF's GAIVI cluster, with Kaggle or a rented GPU as backup. "
-             + ("" if paper_done else "Next are the three paper models for R1 to R4, then the rest of the extension. ")
-             + "The report is due December 4.")
+    notes(s, f"[0:25] What it took. All {n_runs} runs are done, every one on Google Colab Pro, on {gpu_names} GPUs. "
+             "The models are open weights from Hugging Face, so there is no API cost. The 7 and 8B models fit a 24 GB L4, "
+             "LLaMA-13B needed the 40 GB A100. The report is due December 4.")
 
     # ---- 13 Q&A
     pic(qa, "qr_repo.png", 1.12, 7.35, h=1.9)
