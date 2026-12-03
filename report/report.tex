@@ -1,0 +1,412 @@
+\documentclass[11pt]{article}
+
+% "final" gives a non-anonymous version for the course
+\usepackage[final]{acl}
+
+\usepackage{times}
+\usepackage{latexsym}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{microtype}
+\usepackage{inconsolata}
+\usepackage{booktabs}
+\usepackage{amsmath}
+\usepackage{graphicx}
+
+% black links only
+\hypersetup{colorlinks=true, citecolor=black, linkcolor=black, urlcolor=black}
+
+\newcommand{\dl}{\Delta L}
+
+\title{Reproducing OWL: Does Outlier Weighed Layerwise Sparsity\\
+Still Help Small Modern LLMs?}
+
+\author{Tuan Khang Phan \and Xuan Gia Han Nguyen \\
+  University of South Florida}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+We reproduce OWL \citep{yin2024owl}, which prunes each Transformer block of an LLM to a different sparsity, set by the share of outlier weights in the block. We wrote our own implementation and reran the main results at 70\% sparsity on LLaMA-7B, LLaMA-13B and OPT-6.7B. All twelve Wanda and SparseGPT perplexities are within 7.1\% of the paper, and OWL helps or hurts in the same six settings. The sparsity sweep, the zero-shot gains and the outlier statistics reproduce as well, with a few cells that do not match. We then test OWL on seven Qwen2.5 and Llama~3 models with 0.5B to 8B parameters. There the gain is smaller, it does not grow as models shrink, and it disappears on the smallest model of each family. With Wanda, the gain follows how uneven the outlier distribution of the dense model is (Spearman $\rho = 0.77$ over ten models). Tuned hyperparameters help the model they were tuned on but do not transfer inside a family.
+\end{abstract}
+
+\section{Introduction}
+
+One-shot pruning removes weights from a trained LLM with no retraining. The two standard methods, SparseGPT \citep{frantar2023sparsegpt} and Wanda \citep{sun2024wanda}, prune every layer to the same sparsity. OWL \citep{yin2024owl} argues that this is the wrong choice at high sparsity. It links the right sparsity of a layer to outlier features, a few hidden dimensions with very large activations \citep{kovaleva2021bertbusters,dettmers2022llmint8}.
+
+\paragraph{The method.} OWL scores each weight with the Wanda metric $A_{ij} = \lVert \mathbf{X}_j \rVert_2 \cdot |W_{ij}|$, where $\mathbf{X}_j$ is the $j$-th input feature over a small calibration set. For each Transformer block $l$ it computes $D^l$, the share of weights whose score is more than $M$ times the mean score of the block. The vector of these shares is the Layerwise Outlier Distribution (LOD). A block with more outliers is pruned less: $S_l \propto 1 - D^l$, where the $S_l$ lie in a band of width $2\lambda$ and average to the target sparsity $S$. Inside a block, weights are removed by Wanda or SparseGPT as usual. The rule adds two hyperparameters, $M$ and $\lambda$.
+
+\paragraph{Claims.} We target four claims of the paper. (C1) OWL improves Wanda and SparseGPT at high sparsity. At 70\% on LLaMA-7B, WikiText perplexity drops from 85.77 to 24.55 with Wanda and from 26.30 to 19.49 with SparseGPT. The paper also reports one loss, SparseGPT on OPT-6.7B (20.29 to 22.48). (C2) With Wanda the gain grows as models shrink, from 6.62 perplexity points at 65B to 61.22 at 7B. (C3) Zero-shot accuracy on seven tasks improves too. (C4) The LOD of dense LLaMA models is far from uniform, and pruning methods that work well keep the outliers.
+
+\paragraph{Motivation.} We chose this paper for three reasons. The method is simple and cheap, so two students can rerun it on rented GPUs. It became the usual baseline for later work on layerwise sparsity \citep{lu2024alphapruning,huang2025atp,sieberling2025evopress,jamshidi2026pals}. And its most practical claim, C2, rests on four sizes of one model family from 2023. Models below 7B are the ones people prune to fit a laptop or a phone, and the paper has none. Newer small models are also trained on far more data, about 15T tokens for Llama~3 \citep{grattafiori2024llama3} and 18T for Qwen2.5 \citep{qwen2025qwen25} against at most 1.4T for LLaMA-1. Published numbers for OWL on such models are mixed. It nearly halves the perplexity of Llama-3-8B with SparseGPT at 70\% \citep{sieberling2025evopress}, but slightly hurts a 1B Llama~3 model at 50\% in a multilingual setting \citep{choenni2025mwanda}. No study covers several sizes of one modern family below 3B.
+
+\paragraph{This report.} We first reproduce C1, C3, C4 and the 7B and 13B part of C2 with our own code (Section~\ref{sec:repro}). We then run OWL on seven Qwen2.5 and Llama~3 models from 0.5B to 8B parameters (Section~\ref{sec:ext}). The reproduction succeeds. All twelve Wanda and SparseGPT perplexities at 70\% are within 7.1\% of the paper, and eleven of them within 3.2\%. We also found three cells in the paper's tables that look like copy errors. The extension does not support C2 outside LLaMA-1. On the new models the gain from OWL is smaller, it does not grow as the model shrinks, and on the smallest model of each family it is inside the noise.
+
+\section{Experimental Setup}
+\label{sec:setup}
+
+\paragraph{Implementation.} We did not run the authors' repository. Its pruning loop calls each Transformer block with a fixed argument list, which fails on current versions of \texttt{transformers}, and it has no global, ER or ER-plus allocation. We wrote our own package, \texttt{owlrepro}. It records the arguments that the model itself passes to every block during a normal forward pass and replays them block by block, so the same code prunes LLaMA, OPT, Qwen2.5 and Llama~3. Details that change the numbers follow the released code: the slow tokenizer for LLaMA-1 and OPT, the calibration shard and seed, the outlier threshold and the scaling of the block sparsities. Appendix~\ref{app:diff} lists the differences. All runs use PyTorch 2.14 and \texttt{transformers} 5.22.
+
+\begin{table}[t]
+\centering
+\small
+\begin{tabular}{lrrr}
+\toprule
+Checkpoint & Params & Blocks & $M$ \\
+\midrule
+\texttt{huggyllama/llama-7b} & 6.74B & 32 & 5 \\
+\texttt{huggyllama/llama-13b} & 13.02B & 40 & 7 \\
+\texttt{facebook/opt-6.7b} & 6.66B & 32 & 10 \\
+\addlinespace[2pt]
+\texttt{Qwen/Qwen2.5-0.5B} & 0.49B & 24 & 5 \\
+\texttt{Qwen/Qwen2.5-1.5B} & 1.54B & 28 & 5 \\
+\texttt{Qwen/Qwen2.5-3B} & 3.09B & 36 & 5 \\
+\texttt{Qwen/Qwen2.5-7B} & 7.62B & 28 & 5 \\
+\addlinespace[2pt]
+\texttt{meta-llama/Llama-3.2-1B} & 1.24B & 16 & 5 \\
+\texttt{meta-llama/Llama-3.2-3B} & 3.21B & 28 & 5 \\
+\texttt{meta-llama/Llama-3.1-8B} & 8.03B & 32 & 5 \\
+\bottomrule
+\end{tabular}
+\caption{The ten models. $M$ is the default outlier threshold. All models use $\lambda = 0.08$ by default.}
+\label{tab:models}
+\end{table}
+
+\paragraph{Models.} Table~\ref{tab:models} lists the ten models. LLaMA-7B, LLaMA-13B \citep{touvron2023llama} and OPT-6.7B \citep{zhang2022opt} are the models of the paper that fit our budget. The LLaMA checkpoint named in the authors' README is no longer on Hugging Face, so we use the \texttt{huggyllama} copies. These three models keep the hyperparameters of the paper. For the extension we add four Qwen2.5 models \citep{qwen2025qwen25} and three Llama~3 models \citep{grattafiori2024llama3}. They use the paper's LLaMA-7B setting, $M = 5$ and $\lambda = 0.08$, unless we say otherwise. LLaMA-1 and OPT run in fp16 as in the paper, the new models in bf16.
+
+\paragraph{Data and metrics.} Calibration uses 128 sequences of 2048 tokens, sampled with seed 0 from the first training shard of C4 \citep{raffel2020c4}. Perplexity is measured on the WikiText-2 test split \citep{merity2017wikitext} in windows of 2048 tokens. The paper calls this split validation, but its code loads the test split. Zero-shot accuracy covers BoolQ \citep{clark2019boolq}, RTE \citep{wang2018glue}, HellaSwag \citep{zellers2019hellaswag}, WinoGrande \citep{sakaguchi2021winogrande}, ARC-e, ARC-c \citep{clark2018arc} and OpenBookQA \citep{mihaylov2018obqa}. We run them with lm-eval-harness 0.4.13 \citep{gao2024lmeval} on the pruned model in memory.
+
+\paragraph{Pruning settings.} We prune with magnitude, Wanda and SparseGPT. The default allocations are uniform and OWL. The sweep adds four more: global (one threshold on the Wanda scores of the whole model), ER \citep{mocanu2018er}, ER-plus \citep{liu2022random} and OWL-inverse, which prunes outlier-rich blocks more. Global, ER and ER-plus are not in the released code, so we implemented them from their descriptions.
+
+\begin{table}[t]
+\centering
+\small
+\begin{tabular}{lp{5.25cm}r}
+\toprule
+ID & Content & Runs \\
+\midrule
+R1 & Table 3 of the paper: six settings at 70\% on three models & 18 \\
+R2 & Table 8: sweep from 40\% to 80\% with six allocations, LLaMA-7B, Wanda & 30 \\
+R3 & Table 4: zero-shot accuracy of the six LLaMA-7B models of R1 & (R1) \\
+R4 & Table 1: LOD before and after pruning, LLaMA-7B and LLaMA-13B & 14 \\
+\addlinespace[2pt]
+E1 & Uniform against OWL on seven new models, three sparsities, two methods, with shuffle and seed controls & 120 \\
+E2 & LOD of the ten dense models at $M = 3, 5, 7, 10$ & 10 \\
+E3 & Grid over $M$ and $\lambda$ on two models, then transfer to their families & 45 \\
+\midrule
+ & Total & 237 \\
+\bottomrule
+\end{tabular}
+\caption{Experiments. R1 to R4 reproduce tables of the paper. E1 to E3 are our extension.}
+\label{tab:exps}
+\end{table}
+
+\paragraph{Measures.} Small models start from a higher perplexity, so we compare gains on a log scale, $\dl = \log \mathrm{PPL}_{\mathrm{uniform}} - \log \mathrm{PPL}_{\mathrm{OWL}}$. A positive $\dl$ means OWL helps, and $\dl = 0.69$ is a halving of perplexity. We summarise a LOD with two numbers. CV is the standard deviation of $D^l$ across blocks divided by its mean. $U$ is the mean of $D^l$ over the outer 20\% of blocks minus the mean over the middle 60\%, so it is positive for a U shape. As fixed in the proposal, a claim counts as reproduced if every R1 setting shows the paper's direction of the OWL effect and our 70\% perplexities are within 15\% of the paper's. Differences under 2\% count as ties.
+
+\paragraph{Runs.} Table~\ref{tab:exps} lists the seven experiments. Each of the 237 runs is one command that writes one result file. All numbers in the main text come from one pass over these runs on a single NVIDIA A100. An earlier pass ran part of the jobs on an L4. Jobs that ran on an A100 in both passes gave identical perplexities. The L4 runs differ, and we use them as a hardware replicate in Section~\ref{sec:noise}.
+
+\paragraph{Changes from the proposal.} The proposal planned to run the authors' zero-shot scripts with lm-eval 0.3.0. We used lm-eval 0.4.13 and report both of its accuracy metrics. We also planned to use the university cluster and ran everything on Google Colab Pro instead. The experiments are the ones we proposed.
+
+\section{Reproduced Results}
+\label{sec:repro}
+
+\subsection{Perplexity at 70\% sparsity (R1)}
+
+\begin{table*}[t]
+\centering
+\small
+\input{tables/r1}
+\caption{WikiText-2 perplexity at 70\% sparsity, Table 3 of the paper against our runs. Diff.\ is our value relative to the paper's.}
+\label{tab:r1}
+\end{table*}
+
+Table~\ref{tab:r1} compares our perplexities with the paper. The dense LLaMA models match (5.68 and 5.09). All twelve Wanda and SparseGPT cells are within 7.1\% of the paper and eleven are within 3.2\%. The largest gap is OWL with Wanda on OPT-6.7B, 43.06 against 40.22. The direction of the OWL effect matches in all six settings. OWL helps Wanda on the three models and SparseGPT on the two LLaMA models. It hurts SparseGPT on OPT-6.7B, from 20.57 to 21.76 in our runs and from 20.29 to 22.48 in the paper. By the rule of Section~\ref{sec:setup}, C1 is reproduced.
+
+For C2 we have two sizes. The Wanda gain is 60.52 perplexity points at 7B and 39.39 at 13B, against 61.22 and 38.73 in the paper. On the log scale the two gains are almost equal, $\dl = 1.25$ and $1.20$. The paper's own numbers give 1.25, 1.18, 0.48 and 0.57 from 7B to 65B. So the trend of C2 rests on the 30B and 65B models, which we could not run.
+
+Two cells do not match, both on OPT-6.7B. Our dense perplexity is 10.86 and the paper has 10.13. \citet{frantar2023sparsegpt} report 10.86 for OPT-6.7B and 10.13 for OPT-13B, so the paper's cell is probably the value of the larger model. With magnitude pruning we get 16,940 and the paper 290,985. Both numbers describe a collapsed model. Magnitude pruning uses no calibration data, so the gap must come from an implementation detail that we could not identify. The 15\% rule fails on this one cell. The paper also prints the OWL gain on OPT as 120.70, while its two perplexities give 122.70.
+
+\subsection{Sparsity sweep and other allocations (R2)}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figures/r2_sweep.pdf}
+\caption{Sparsity sweep on LLaMA-7B with Wanda. Filled points are our runs. Open circles are Table 8 of the paper. Global is left out (above 4,000 at every sparsity).}
+\label{fig:r2}
+\end{figure}
+
+Figure~\ref{fig:r2} repeats the sweep of Table 8 on LLaMA-7B with Wanda. Uniform, OWL and OWL-inverse exist in the released code, and for them our perplexities at 40\% to 60\% are within 0.2\% of the paper. At 70\% the six allocations rank as in the paper: OWL (24.32), uniform (84.84), ER (115.96), ER-plus (165.01), OWL-inverse (974.84) and global. OWL-inverse is worse than uniform at every sparsity. This supports the direction of the rule: protecting outlier-rich blocks helps, and exposing them hurts. The allocation only matters at high sparsity. At 50\% uniform, OWL, ER and ER-plus lie between 7.22 and 7.85.
+
+The agreement is weaker in two places. ER, ER-plus and global are our own implementations, and ER-plus is 28\% below the paper at 70\% (165.0 against 229.2). Global pruning fails at every sparsity in the paper and in our runs, but the numbers are far apart. At 80\% every model has collapsed, and our perplexities differ from the paper by up to a factor of two (OWL 1,579 against 1,003). OWL is still the best allocation there. Appendix~\ref{app:r2} has all numbers.
+
+\subsection{Zero-shot accuracy (R3)}
+
+\begin{table*}[t]
+\centering
+\small
+\setlength{\tabcolsep}{3.8pt}
+\input{tables/r3}
+\caption{Zero-shot accuracy (\%) of LLaMA-7B, dense and at 70\% sparsity, Table 4 of the paper against our runs. Our rows use length-normalised accuracy on HellaSwag, ARC-e, ARC-c and OBQA and plain accuracy on the other tasks. Mean (acc) is our mean with plain accuracy on all seven tasks.}
+\label{tab:r3}
+\end{table*}
+
+Table~\ref{tab:r3} gives the zero-shot accuracy of the six LLaMA-7B models. OWL raises the mean accuracy by 7.0 points with Wanda and 3.4 with SparseGPT. The paper reports 7.1 and 3.1. The six models rank as in the paper. For the five pruned models our means are within 0.7 points of the paper, and our dense model is 2.0 points higher. C3 is reproduced.
+
+This agreement depends on the metric. The paper does not say whether it reports plain accuracy or length-normalised accuracy, which lm-eval defines for HellaSwag, ARC and OpenBookQA. With plain accuracy on all tasks our means are 1.2 to 3.8 points below the paper (last column). HellaSwag and OpenBookQA cause most of it: dense HellaSwag is 57.0 with plain accuracy and 76.1 normalised, and the paper has 74.8. We conclude that the paper reports the normalised metric on these tasks (Appendix~\ref{app:zs}). The OWL gains are similar under plain accuracy, 6.6 and 3.0 points. OWL does not help on every task. On RTE the four Wanda and SparseGPT models are between 53\% and 56\% with or without OWL.
+
+\subsection{Outlier distribution (R4)}
+
+\begin{table}[t]
+\centering
+\small
+\setlength{\tabcolsep}{4pt}
+\input{tables/r4}
+\caption{LOD (sum of $D^l$ over blocks, $M = 7$) and WikiText-2 perplexity of LLaMA-13B before and after pruning, Table 1 of the paper against our runs.}
+\label{tab:r4}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figures/owl_alloc.pdf}
+\caption{Dense LLaMA-7B. Top: outlier share $D^l$ of each block. Bottom: the block sparsities OWL derives from it for $S = 0.7$ and $\lambda = 0.08$.}
+\label{fig:alloc}
+\end{figure}
+
+Table~\ref{tab:r4} repeats Table 1 of the paper on LLaMA-13B. After pruning, the LOD is recomputed with the threshold of the dense model. Six of the seven rows match the paper to within 0.012. Wanda keeps the LOD of the dense model at 60\% and raises it at 70\%. SparseGPT raises it more and also has the lower perplexity. This is the pattern behind C4.
+
+The seventh row does not match. For magnitude pruning at 70\% the paper prints 5.322, the same value as at 60\%, and we get 5.847. We think the paper repeats its 60\% value. With our value the pattern of C4 breaks at 70\%: magnitude pruning has a higher LOD than Wanda, and its perplexity is 1,500 times worse. LLaMA-7B shows the same (Appendix~\ref{app:lod7b}). A high LOD after pruning is not enough for a good model.
+
+Figure~\ref{fig:alloc} (top) shows the LOD of dense LLaMA-7B per block. It is far from uniform, as C4 says. $D^l$ is between 1.1\% and 1.3\% in blocks 2 to 10 and near 0.25\% in blocks 22 to 31. Only the last block turns up (0.53\%), so the profile is a decline with depth more than a U shape. OWL turns it into block sparsities from 0.608 to 0.768 (bottom).
+
+That range shows a detail where the paper and its code differ. The paper states that every block stays in $[S - \lambda, S + \lambda]$, which is $[0.62, 0.78]$ here. The code scales the outlier shares to a band of width $2\lambda$ and then shifts the mean to $S$. The width is right, but the band is not centred on $S$. We keep the behaviour of the code. On Llama-3.2-1B the same rule gives 0.642 to 0.802.
+
+\section{Extension Results}
+\label{sec:ext}
+
+\subsection{OWL on small modern models (E1)}
+
+\begin{table*}[t]
+\centering
+\small
+\setlength{\tabcolsep}{4.5pt}
+\input{tables/e1}
+\caption{Uniform against OWL at 70\% sparsity with the default $M = 5$ and $\lambda = 0.08$ (paper models: their own $M$). Perplexity is on WikiText-2 and $\dl$ is the log perplexity gain of OWL. Acc.\ is the mean plain accuracy (\%) over the seven zero-shot tasks, which we ran for the new models and LLaMA-7B.}
+\label{tab:e1}
+\end{table*}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{figures/gain_vs_size.pdf}
+\caption{OWL gain $\dl$ at 70\% sparsity against model size. Filled points are our runs. Open triangles are computed from Table 3 of the paper for LLaMA-1 from 7B to 65B. Small open dots are two more calibration seeds for the two smallest models.}
+\label{fig:gain}
+\end{figure*}
+
+Table~\ref{tab:e1} and Figure~\ref{fig:gain} give the main result of the extension: uniform against OWL at 70\% on the seven new models.
+
+With Wanda, OWL helps on five of the seven models, with $\dl$ from $+0.14$ on Llama-3.2-3B to $+1.12$ on Qwen2.5-1.5B. It is negative on the smallest model of each family, $-0.20$ on Qwen2.5-0.5B and $-0.07$ on Llama-3.2-1B. Our three paper models are at $+1.25$, $+1.20$ and $+1.33$. Only one new model comes close to that.
+
+C2 says that the gain grows as the model shrinks. The new models do not show this. In the Llama~3 family the gain falls with size, from $+0.34$ at 8B to $-0.07$ at 1B. In the Qwen2.5 family it rises from 7B down to 1.5B and then collapses at 0.5B.
+
+With SparseGPT the effect of OWL is small everywhere. $\dl$ is between $-0.19$ and $+0.41$ and exceeds $+0.1$ on three models only (Qwen2.5-1.5B, Llama-3.2-3B and Llama-3.1-8B). OWL hurts on Qwen2.5-0.5B and Qwen2.5-3B. The paper shows the same tendency on its own models, with $\dl$ of 0.20 to 0.30 on LLaMA-1 and a loss on OPT. A likely reason is that SparseGPT updates the remaining weights and so repairs part of the damage of a poor allocation.
+
+At lower sparsity OWL changes little (Appendix~\ref{app:e1}). At 50\% every $|\dl|$ is below 0.05, except $-0.12$ for Wanda on Qwen2.5-0.5B. At 60\% the only large gain is Wanda on Qwen2.5-1.5B ($+0.92$). All others are between $-0.27$ and $+0.20$.
+
+Zero-shot accuracy at 70\% moves little. Over the fourteen pairs of Table~\ref{tab:e1}, OWL changes the mean accuracy by $-1.9$ to $+2.8$ points, against $+6.6$ for LLaMA-7B with Wanda. All these models are also far from their dense state. With Wanda every new model has a perplexity above 48, and the three models below 2B stay above 240 even with OWL. Dense Llama-3.1-8B reaches a mean accuracy of 65.3\% and its best pruned version 46.1\%. A positive $\dl$ at 70\% therefore has limited practical value here.
+
+\subsection{Noise checks}
+\label{sec:noise}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figures/shuffle.pdf}
+\caption{Shuffle control with Wanda at 70\%. Each diamond is OWL with its block sparsities randomly permuted (three permutations per model). Models are sorted by size.}
+\label{fig:shuffle}
+\end{figure}
+
+Three checks tell us how large a difference must be before we read it.
+
+\paragraph{Calibration seeds.} For the two smallest models we repeated the Wanda runs at 70\% with two more calibration seeds. On Llama-3.2-1B $\dl$ is $-0.07$, $+0.11$ and $+0.07$ (mean $+0.04$, standard deviation 0.10). On Qwen2.5-0.5B it is $-0.20$, $-0.01$ and $+0.04$ (mean $-0.06$, standard deviation 0.13). On these two models OWL is a wash, not a loss. The other models have one seed. If their spread is also about 0.1, the Wanda gains from $+0.34$ up are clear and the $+0.14$ on Llama-3.2-3B is marginal.
+
+\paragraph{Shuffle control.} OWL changes two things at once. It makes the block sparsities non-uniform, and it decides which block gets which value. To separate the two we permuted OWL's block sparsities at random (Figure~\ref{fig:shuffle}). The shuffled allocation is worse than uniform in 17 of the 21 runs. OWL beats all three of its shuffles on six of the seven models. The exception is Qwen2.5-0.5B, where the shuffles land between 319 and 623 and OWL is inside that range at 564. Non-uniform sparsity alone hurts. Where OWL helps, it helps through the assignment to blocks.
+
+\paragraph{Hardware.} An earlier pass ran the 70\% jobs on an L4 with the same code, seed and precision. From 3B up the two GPUs agree within 3.7\%. Below 2B they differ by up to 14.5\%: uniform Wanda on Qwen2.5-0.5B gives 395 on the L4 and 462 on the A100. One sign flips, SparseGPT on Llama-3.2-1B ($\dl = -0.04$ and $+0.05$). Runs on the same GPU type repeat exactly, so we suspect floating-point differences between the GPUs, but we did not trace the cause (Appendix~\ref{app:hw}).
+
+\subsection{Does the LOD explain the gain? (E2)}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{figures/lod_profiles.pdf}
+\caption{Outlier share $D^l$ of each block for nine dense models ($M = 5$). Depth is scaled so that the first block is at 0 and the last at 1. Darker lines are larger models. LLaMA-13B is left out because its per-block values are not in the repository.}
+\label{fig:lod}
+\end{figure*}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figures/lod_vs_gain.pdf}
+\caption{Unevenness of the dense LOD against the OWL gain with Wanda at 70\%. Labels are model sizes.}
+\label{fig:cv}
+\end{figure}
+
+OWL can only use the differences between blocks that the LOD gives it. We therefore looked at the LOD of the dense models (Figure~\ref{fig:lod}).
+
+The profiles differ by family. LLaMA-7B and OPT-6.7B decline with depth by a factor of six to seven. Qwen2.5-3B and Qwen2.5-7B have a sharp peak in the first blocks (3.3\% and 2.3\%) and are flat afterwards. The Llama~3 models decline slowly, from about 1.9\% to 0.8\% in the two larger ones. Qwen2.5-0.5B is the flattest, between 1.0\% and 1.6\%. $U$ is negative for the three Llama~3 models and for Qwen2.5-0.5B, so none of them has a U shape (Appendix~\ref{app:lodsum}). The strongly non-uniform LOD of C4 is a property of some models, not of LLMs in general.
+
+Figure~\ref{fig:cv} puts this unevenness against the gain. The CV of the LOD is 0.54 to 0.63 for the three paper models and 0.11 to 0.23 for the Llama~3 models and the two small Qwen models. Over the ten models the Spearman correlation between CV and $\dl$ with Wanda is $\rho = +0.77$ (bootstrap 95\% interval $+0.15$ to $+0.99$). It stays between 0.77 and 0.81 when we leave out LLaMA-1, OPT or Qwen2.5 and falls to 0.43 without Llama~3. With $U$ in place of CV it is $+0.66$ and the interval includes zero. With SparseGPT there is no relation ($\rho = +0.18$).
+
+This fits how OWL builds its allocation. The outlier shares are scaled to the full band of width $2\lambda$ whatever their spread. A flat LOD still yields block sparsities that differ by 16 points, driven by small differences between blocks. On the two models with the flattest LOD (CV 0.11 and 0.12), OWL then behaves like one of its own random shuffles.
+
+Qwen2.5-1.5B does not fit this picture. Its CV is low (0.23) and its gain is the largest of the new models. Uniform Wanda does unusually badly on it (766 at 70\%, worse than the 0.5B model of the same family), which leaves a lot for any better allocation to recover. With ten related models, this analysis is exploratory.
+
+\subsection{Hyperparameters and transfer (E3)}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figures/e3_grid.pdf}
+\caption{WikiText-2 perplexity with Wanda at 70\% for every $M$ and $\lambda$. Colour is $\dl$ against uniform. The box marks the default setting and the star the setting selected on C4 validation.}
+\label{fig:e3}
+\end{figure}
+
+\begin{table}[t]
+\centering
+\small
+\setlength{\tabcolsep}{4.5pt}
+\input{tables/transfer}
+\caption{WikiText-2 perplexity with Wanda at 70\%. Tuned OWL uses the setting selected on the model marked $\dagger$ of the same family: $M = 7$, $\lambda = 0.2$ for Qwen2.5 and $M = 10$, $\lambda = 0.05$ for Llama~3.}
+\label{tab:transfer}
+\end{table}
+
+The default $M$ and $\lambda$ come from LLaMA-7B, so a weak result could mean a bad setting. We ran the paper's grid of 20 settings on Qwen2.5-1.5B and Llama-3.2-1B with Wanda at 70\%. We selected the setting with the lowest perplexity on a C4 validation shard, so WikiText-2 played no part in the choice.
+
+Figure~\ref{fig:e3} shows both grids. On Qwen2.5-1.5B a larger $\lambda$ is better in every row. The selected setting, $M = 7$ and $\lambda = 0.2$, brings the perplexity from 249.8 with the default to 97.7, and 18 of the 20 settings beat uniform. On Llama-3.2-1B the selected setting is $M = 10$ and $\lambda = 0.05$. It gives 286.3, against 466.7 for the default and 435.2 for uniform. The small loss of Table~\ref{tab:e1} turns into a gain of $\dl = +0.42$. On this model $\lambda = 0.2$ is the worst choice in every row, with perplexities of 451 to 1,545. The two models want opposite ends of the $\lambda$ range.
+
+Table~\ref{tab:transfer} applies each selected setting to the other models of its family. The tuned setting helps only the model it was tuned on. The Qwen setting is slightly worse than the default on the 3B and 7B models and destroys the 0.5B model (8,093 against 462 for uniform). The Llama setting is a little better than the default on the 3B model (121.0 against 125.5) and worse on the 8B model (90.7 against 79.5). The paper also sets $M$ and $\lambda$ per model. Our grids suggest that this search is part of the method, and each grid point costs a full pruning run.
+
+\subsection{Insights and limits}
+
+\paragraph{Insights.} Model size is the wrong variable for predicting when OWL helps. The gain follows the shape of the dense LOD, and that shape differs between families: steep for LLaMA-1 and OPT, almost flat for Llama~3. Claim C2 describes LLaMA-1 and does not carry over to the newer models we tested. OWL also needs tuning. The default setting was chosen for LLaMA-7B, it is far from the best setting on both small models we searched, and the tuned settings do not transfer. Finally, there is a cheap test before using OWL. The LOD of the dense model needs one calibration pass and no pruning. If it is flat (CV near 0.1), default OWL should not be expected to beat uniform sparsity.
+
+\paragraph{Limits.} Most settings have one calibration seed, and the seed spread on the small models is about 0.1 in $\dl$. At 70\% the small models are unusable with either allocation, so many comparisons are between two broken models. The correlation uses ten models from four related families. We do not fine-tune after pruning.
+
+\section{Resources}
+
+All runs used Google Colab Pro with one NVIDIA A100 (40\,GB) or one L4 (24\,GB). No paid API was needed. All ten models are open weights on Hugging Face, and the Llama~3 checkpoints need an approved access request. The 202 result files in the repository add up to 9.5 GPU hours, 6.1 on the A100 and 3.4 on the L4. The second, full pass on the A100 took about 15 more hours. That figure is partly estimated, because the notebook output logs the run time of only 131 of its jobs (8.7 hours). Peak GPU memory is 18 to 23\,GB for the 7B and 8B models, so they fit on the L4. LLaMA-13B needs the A100. On the A100, Wanda prunes a 7B model in under a minute and SparseGPT in 8 to 11 minutes.
+
+\section{Code}
+
+Our code is at \url{https://github.com/khangpt2k6/NLP_CLASS}. It is not a copy of the authors' repository. The package \texttt{owlrepro/} is our own implementation of magnitude, Wanda and SparseGPT pruning, of the seven allocations and of the LOD logging, with 36 unit tests that run on a CPU. The README explains the installation, a ten-minute CPU check on a 135M model, the command for a single run and how to run the job lists in \texttt{experiments/}. The notebook \texttt{notebooks/run\_all.ipynb} runs all job lists on one Colab GPU and is committed with its outputs. The folder \texttt{results/} holds the result files of 202 runs. The other 35 runs (LLaMA-13B, part of the sweep and the transfer runs) and all zero-shot numbers are stored as outputs of that notebook, and \texttt{scripts/notebook\_tables.py} extracts them to \texttt{results/notebook/}. The script \texttt{report/make\_figures.py} rebuilds every table and figure of this report from these files.
+
+\bibliography{references}
+
+\appendix
+
+\section{Differences from the Original Code}
+\label{app:diff}
+
+Our implementation differs from the released OWL code in the following points.
+
+\paragraph{Block inputs.} The original code calls each block as \texttt{layer(x, attention\_mask, position\_ids)}. This fails on recent versions of \texttt{transformers}. We record the arguments that the model passes to every block with forward pre-hooks and replay them. A unit test checks that this gives the same hidden states as a normal forward pass on LLaMA, Qwen2 and OPT layouts.
+
+\paragraph{Tokenizers and precision.} LLaMA-1 and OPT load the slow tokenizer, as in the original \texttt{main.py}, and run in fp16. Newer models use the fast tokenizer and bf16.
+
+\paragraph{Block sparsity band.} As described in Section~\ref{sec:repro}, the code scales the outlier shares to a band of width $2\lambda$ and shifts the mean to $S$. We keep this behaviour and log the target of every block.
+
+\paragraph{Evaluation.} Perplexity uses the WikiText-2 test split, as in the code. Zero-shot accuracy uses lm-eval-harness 0.4.13 on the model in memory. The paper used a pipeline built on lm-eval 0.3.0.
+
+\paragraph{Extra allocations.} Global, ER and ER-plus are not in the released code. Our global allocation uses one threshold on the Wanda scores of the dense model, estimated from 20M sampled scores, and prunes each matrix without the per-row balancing of Wanda. ER follows \citet{mocanu2018er} over all linear layers. ER-plus keeps the last linear layer of the last block dense. The shuffle control permutes OWL's block sparsities with a separate seed, so the calibration sample stays the same.
+
+\section{Full Sparsity Sweep}
+\label{app:r2}
+
+Table~\ref{tab:r2full} gives all numbers behind Figure~\ref{fig:r2}, including the global allocation.
+
+\begin{table}[h]
+\centering
+\small
+\setlength{\tabcolsep}{4pt}
+\resizebox{\columnwidth}{!}{\input{tables/r2_full}}
+\caption{WikiText-2 perplexity of LLaMA-7B with Wanda for six allocations, Table 8 of the paper against our runs.}
+\label{tab:r2full}
+\end{table}
+
+\section{Zero-Shot Metrics}
+\label{app:zs}
+
+Table~\ref{tab:r3norm} compares the two accuracy metrics of lm-eval on the four tasks that have both. On HellaSwag and OpenBookQA the paper is close to our normalised accuracy and far from our plain accuracy. On the two ARC tasks both metrics are close to the paper.
+
+\begin{table}[h]
+\centering
+\small
+\resizebox{\columnwidth}{!}{\input{tables/r3_norm}}
+\caption{Zero-shot accuracy (\%) of LLaMA-7B on the four tasks with two metrics. acc is plain accuracy and acc\_norm is length-normalised accuracy.}
+\label{tab:r3norm}
+\end{table}
+
+\section{LOD After Pruning on LLaMA-7B}
+\label{app:lod7b}
+
+Table~\ref{tab:r47b} repeats Table~\ref{tab:r4} on LLaMA-7B, which the paper does not report. At 70\% magnitude pruning has the highest LOD at $M = 5$ and the worst perplexity by far.
+
+\begin{table}[h]
+\centering
+\small
+\resizebox{\columnwidth}{!}{\input{tables/r4_7b}}
+\caption{LOD (sum of $D^l$ over blocks, in \%) and WikiText-2 perplexity of LLaMA-7B before and after pruning.}
+\label{tab:r47b}
+\end{table}
+
+\section{Hardware Replicate}
+\label{app:hw}
+
+Table~\ref{tab:hw} compares the runs at 70\% on the two GPUs. Code, seed and precision are the same.
+
+\begin{table}[h]
+\centering
+\small
+\setlength{\tabcolsep}{4pt}
+\resizebox{\columnwidth}{!}{\input{tables/hardware}}
+\caption{WikiText-2 perplexity at 70\% sparsity on an L4 and on an A100.}
+\label{tab:hw}
+\end{table}
+
+\section{E3 Selection Data}
+\label{app:e3}
+
+Table~\ref{tab:e3c4} gives the C4 validation perplexities that selected the tuned settings of Section~\ref{sec:ext}.
+
+\begin{table}[h]
+\centering
+\small
+\setlength{\tabcolsep}{4pt}
+\resizebox{\columnwidth}{!}{\input{tables/e3_grid_c4}}
+\caption{C4 validation perplexity with Wanda at 70\% for every $M$ and $\lambda$. The selected setting is in bold.}
+\label{tab:e3c4}
+\end{table}
+
+\section{E1 at All Sparsity Levels}
+\label{app:e1}
+
+Table~\ref{tab:e1all} extends Table~\ref{tab:e1} to 50\% and 60\% sparsity.
+
+\begin{table*}[t]
+\centering
+\small
+\input{tables/e1_all}
+\caption{WikiText-2 perplexity with uniform and OWL sparsity ($M = 5$, $\lambda = 0.08$) on the seven new models at three sparsity levels.}
+\label{tab:e1all}
+\end{table*}
+
+\section{LOD Summaries}
+\label{app:lodsum}
+
+Table~\ref{tab:lodsum} gives CV and $U$ of the dense LOD for the four values of $M$. The split between the families is the same for $M = 5$, 7 and 10. At $M = 3$ every LOD is flatter.
+
+\begin{table*}[t]
+\centering
+\small
+\input{tables/lod_summary}
+\caption{Summaries of the dense LOD. CV is the coefficient of variation of $D^l$ across blocks. $U$ is the mean of the outer 20\% of blocks minus the mean of the middle 60\%.}
+\label{tab:lodsum}
+\end{table*}
+
+\end{document}

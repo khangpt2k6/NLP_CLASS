@@ -1,0 +1,17 @@
+\begin{tabular}{ll rr rr}
+\toprule
+ & & \multicolumn{2}{c}{LOD (\%)} & \multicolumn{2}{c}{Perplexity} \\
+\cmidrule(lr){3-4}\cmidrule(lr){5-6}
+Sparsity & Method & Paper & Ours & Paper & Ours \\
+\midrule
+0\% & Dense & 5.432 & 5.433 & 5.09 & 5.09 \\
+\addlinespace[2pt]
+60\% & Magnitude & 5.322 & 5.319 & 229.5 & 224.6 \\
+ & Wanda & 5.433 & 5.430 & 8.76 & 8.74 \\
+ & SparseGPT & 6.044 & 6.045 & 8.46 & 8.41 \\
+\addlinespace[2pt]
+70\% & Magnitude & 5.322 & 5.847 & 84,539 & 84,523 \\
+ & Wanda & 5.716 & 5.728 & 55.90 & 56.31 \\
+ & SparseGPT & 6.645 & 6.640 & 19.23 & 19.32 \\
+\bottomrule
+\end{tabular}

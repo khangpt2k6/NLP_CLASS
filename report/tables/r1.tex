@@ -1,0 +1,16 @@
+\begin{tabular}{l rrr rrr rrr}
+\toprule
+ & \multicolumn{3}{c}{LLaMA-7B} & \multicolumn{3}{c}{LLaMA-13B} & \multicolumn{3}{c}{OPT-6.7B} \\
+\cmidrule(lr){2-4}\cmidrule(lr){5-7}\cmidrule(lr){8-10}
+Method & Paper & Ours & Diff. & Paper & Ours & Diff. & Paper & Ours & Diff. \\
+\midrule
+Dense & 5.68 & 5.68 & $-0.1\%$ & 5.09 & 5.09 & $0.0\%$ & 10.13 & 10.86 & $+7.2\%$ \\
+\addlinespace[2pt]
+Magnitude & 48,419 & 48,836 & $+0.9\%$ & 84,539 & 84,523 & $0.0\%$ & 290,985 & 16,940 & $-94.2\%$ \\
+\addlinespace[2pt]
+Wanda & 85.77 & 84.84 & $-1.1\%$ & 55.90 & 56.32 & $+0.7\%$ & 162.9 & 162.3 & $-0.4\%$ \\
+OWL + Wanda & 24.55 & 24.32 & $-1.0\%$ & 17.17 & 16.92 & $-1.4\%$ & 40.22 & 43.06 & $+7.1\%$ \\
+SparseGPT & 26.30 & 26.40 & $+0.4\%$ & 19.24 & 19.32 & $+0.4\%$ & 20.29 & 20.57 & $+1.4\%$ \\
+OWL + SparseGPT & 19.49 & 18.89 & $-3.1\%$ & 14.55 & 14.63 & $+0.6\%$ & 22.48 & 21.76 & $-3.2\%$ \\
+\bottomrule
+\end{tabular}
