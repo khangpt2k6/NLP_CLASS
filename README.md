@@ -4,26 +4,39 @@ CAI 5307 (Fall 2026) course project: reproduce and extend OWL, "Outlier Weighed 
 
 Authors: Tuan Khang Phan, Xuan Gia Han Nguyen (University of South Florida).
 
+The final report is [report/FinalReport_TKP-XGHN.pdf](report/FinalReport_TKP-XGHN.pdf). This repository is not a copy of the authors' code. `owlrepro/` is our own implementation, written so that the same code prunes LLaMA-1, OPT, Qwen2.5 and Llama 3 on a current `transformers`.
+
 ## Files
-- [proposal/ProjectProposal_TKP-XGHN.pdf](proposal/ProjectProposal_TKP-XGHN.pdf): project proposal (ACL template, 2 pages + references)
-- [owlrepro/](owlrepro/): our port of OWL, Wanda, SparseGPT and magnitude pruning
-- [notebooks/run_all.ipynb](notebooks/run_all.ipynb): runs every experiment on one local GPU (Anaconda) and shows each result next to the paper
-- [scripts/make_jobs.py](scripts/make_jobs.py): writes the job lists in [experiments/](experiments/)
-- [slurm/run_array.sbatch](slurm/run_array.sbatch): runs a job list as a SLURM array on GAIVI
-- [scripts/collect.py](scripts/collect.py): gathers `results/*/*.json` into `results/summary.csv` (one row per job), `results/owl_gain.csv` (uniform vs OWL and dL) and `results/blocks.csv` (per-block sparsity and LOD)
-- [scripts/estimate.py](scripts/estimate.py): rough run time of each job list on a given GPU
-- [docs/gpu_resources.md](docs/gpu_resources.md): where to get GPUs
-- [tests/](tests/): unit tests on tiny random models (CPU, no downloads)
+- [report/](report/): final report (ACL template). `report.tex`, the PDF, and [report/make_figures.py](report/make_figures.py), which builds every figure and table of the report from the result files
+- [proposal/ProjectProposal_TKP-XGHN.pdf](proposal/ProjectProposal_TKP-XGHN.pdf): project proposal
+- [presentation/](presentation/): slides of the project talk
+- [owlrepro/](owlrepro/): our port of OWL, Wanda, SparseGPT and magnitude pruning, the sparsity allocations, the LOD logging and the evaluation
+- [experiments/](experiments/): the job lists, one `python -m owlrepro.run` argument line per run, written by [scripts/make_jobs.py](scripts/make_jobs.py)
+- [scripts/run_jobs.py](scripts/run_jobs.py): runs a job list on the local GPU
+- [notebooks/run_all.ipynb](notebooks/run_all.ipynb): runs every job list on one GPU (Colab or a local PC) and shows each result next to the paper. Committed with the outputs of our full A100 pass
+- [results/](results/): one JSON file per run, plus the tables described under "Results" below
+- [scripts/collect.py](scripts/collect.py), [scripts/notebook_tables.py](scripts/notebook_tables.py): gather results into CSV files
+- [scripts/estimate.py](scripts/estimate.py): rough run time of a job list on a given GPU
+- [tests/](tests/): 36 unit tests on tiny random models (CPU, no downloads)
+- [slurm/run_array.sbatch](slurm/run_array.sbatch), [docs/gpu_resources.md](docs/gpu_resources.md): from the proposal stage, when we planned to use the university cluster. We ran everything on Colab Pro, so the SLURM script is untested
 
 ## Setup
 ```
 git clone https://github.com/khangpt2k6/NLP_CLASS.git && cd NLP_CLASS
-python -m venv .venv && source .venv/bin/activate
-pip install torch --index-url https://download.pytorch.org/whl/cu121   # pick the CUDA build that matches the node
+python -m venv .venv && source .venv/bin/activate      # Windows: .venv\Scripts\activate
+pip install torch --index-url https://download.pytorch.org/whl/cu124   # pick the CUDA build that matches your driver
 pip install -r requirements.txt
-huggingface-cli login     # only needed for meta-llama/Llama-3.x (request access on the model page first)
-python -m pytest tests -q
+huggingface-cli login     # only needed for meta-llama/Llama-3.x (request access on each model page first)
+python -m pytest tests -q # 36 tests, about 3 minutes on a laptop CPU
 ```
+We ran with Python 3.13, torch 2.14.1, transformers 5.22.1 and lm-eval 0.4.13.
+
+## Quick check without a GPU
+One real run on a 135M model with 4 calibration samples. It downloads the model, one C4 shard and WikiText-2. The run itself takes under 2 minutes on a laptop CPU once these are cached.
+```
+python scripts/run_jobs.py experiments/smoke.txt
+```
+It writes `results/smoke/test.json` with the block sparsities, the LOD and the WikiText-2 and C4 perplexities.
 
 ## One run
 ```
@@ -32,83 +45,53 @@ python -m owlrepro.run --model huggyllama/llama-7b --method wanda --alloc owl \
 ```
 - `--method`: `dense`, `magnitude`, `wanda`, `sparsegpt`
 - `--alloc`: `uniform`, `owl`, `owl_inv`, `owl_shuffle`, `er`, `er_plus`, `global` (`owl_shuffle` randomly permutes OWL's block sparsities, seeded by `--shuffle_seed`; `--seed` only changes the calibration sample)
-- `--eval`: any of `wikitext2,c4,viwiki`
+- `--eval`: any of `wikitext2,c4,viwiki` (the report uses the first two)
+- `--zeroshot all`: the seven zero-shot tasks with lm-eval 0.4 (acc and acc_norm are both saved)
 - `--lod 5,7`: also log the layerwise outlier distribution before and after pruning
-- `--calib viwiki`: calibrate on Vietnamese Wikipedia instead of C4 (E4)
-- `--save_model DIR`: also save the pruned checkpoint (for the authors' zero-shot scripts, see below)
 
-Each run writes one JSON file with the arguments, library versions, block sparsities, OWL ratios, perplexities and zero-shot accuracies. If the file exists the run is skipped.
+Each run writes one JSON file with the arguments, library versions, GPU, block sparsities, OWL ratios, perplexities, zero-shot accuracies, run time and peak GPU memory. If the file exists and holds what the job asks for, the run is skipped.
 
-Quick check on a laptop CPU (about 10 minutes, tiny model, few samples):
+## Running the experiments
+Every run of the report is one line in a job list. To run a whole list on the local GPU:
 ```
-python -m owlrepro.run --model HuggingFaceTB/SmolLM2-135M --method wanda --alloc owl --sparsity 0.5 \
-    --nsamples 4 --seqlen 256 --eval wikitext2,c4 --max_eval_windows 16 --lod 5 --out results/smoke/test.json
+python scripts/run_jobs.py experiments/r1.txt                       # all 18 runs of R1
+python scripts/run_jobs.py experiments/e1.txt --only qwen2.5-0.5b   # only the lines of one model
+python scripts/run_jobs.py experiments/r2.txt --dry                 # print the commands
+python scripts/collect.py                                           # results/*/*.json -> results/summary.csv
 ```
+Finished runs are skipped, so the same command can be repeated after a crash or a Colab disconnect.
 
-## All experiments on GAIVI
-```
-python scripts/make_jobs.py          # writes experiments/{r1,r2,r4,e1,e2,e3,e4}.txt
-mkdir -p logs
-N=$(wc -l < experiments/r1.txt)
-sbatch --array=0-$((N-1))%4 slurm/run_array.sbatch experiments/r1.txt
-python scripts/collect.py r1
-```
-Check the GPU type and partition names with `sinfo` first. 7B and 8B models need a 24 GB or larger GPU (A100, L40S, A6000). LLaMA-13B needs about 31 GB. Jobs on the general partition can be preempted, so resubmit the same command if some jobs died.
-
-| Group | What | Jobs |
-|---|---|---|
-| r1 | Table 3 at 70% on LLaMA-7B, OPT-6.7B, LLaMA-13B (zero-shot of Table 4 on LLaMA-7B) | 18 |
-| r2 | Table 8 / Figure 2: 40% to 80% sweep, six allocations, LLaMA-7B + Wanda | 30 |
-| r4 | Table 1: LOD before and after pruning | 14 |
-| e1 | OWL vs uniform on Qwen2.5 0.5B to 7B and Llama-3.x 1B to 8B, shuffled-OWL control, extra calibration seeds | 120 |
-| e2 | Dense LOD of all ten models for M in 3, 5, 7, 10 | 10 |
-| e3 | M and lambda grid on Qwen2.5-1.5B and Llama-3.2-1B | 40 |
-| e4 | Vietnamese vs English calibration | 18 |
-
-## Presentation cut and run time
-`experiments/talk.txt` holds the 84 perplexity-only jobs that fill the presentation: all of R1, the dense LOD of the ten models, E1 at 70% only, R4 on LLaMA-7B and a thin R2. Every job writes the same file as its twin in the full groups, so nothing runs twice. A full-group job that asks for zero-shot runs again over a perplexity-only file.
-
-```
-python scripts/estimate.py                 # hours left per group on an A100
-python scripts/estimate.py talk --gpu L4 --models llama7b opt6.7b
-```
-The estimate is a cost model, not a measurement, so it can be 2x off. After three finished jobs on the same GPU it rescales itself from their measured times.
-
-| Jobs | A100 | L4 | T4 |
+| List | Report | Content | Runs |
 |---|---|---|---|
-| talk, all 84 | 7.4 h | 16.1 h | LLaMA-13B, 7B and 8B do not fit |
-| talk, LLaMA-7B + OPT-6.7B (35) | 3.5 h | 7.7 h | |
-| talk, LLaMA-13B (7) | 1.2 h | does not fit | |
-| talk, seven Qwen2.5 / Llama-3.x models (42) | 2.8 h | 5.7 h | 3.3 h for the five up to 3B |
-| full plan without e4 (232) | 26.6 h | 59.5 h | |
+| `r1.txt` | R1, R3 | Table 3 of the paper at 70% on LLaMA-7B, LLaMA-13B, OPT-6.7B. The LLaMA-7B lines also run zero-shot (Table 4) | 18 |
+| `r2.txt` | R2 | Table 8: 40% to 80% sweep, six allocations, LLaMA-7B, Wanda | 30 |
+| `r4.txt` | R4 | Table 1: LOD before and after pruning, LLaMA-7B and LLaMA-13B | 14 |
+| `e1.txt` | E1 | OWL vs uniform on Qwen2.5 0.5B to 7B and Llama-3.x 1B to 8B, shuffle control, extra calibration seeds | 120 |
+| `e2.txt` | E2 | dense LOD of the ten models for M in 3, 5, 7, 10 | 10 |
+| `e3.txt` | E3 | M and lambda grid on Qwen2.5-1.5B and Llama-3.2-1B (the five transfer runs are started by the notebook) | 40 |
+| `talk.txt` | | perplexity-only subset used for the presentation | 84 |
+| `smoke.txt` | | the CPU check above | 1 |
+| `e4.txt` | | Vietnamese calibration. Not run and not in the report | 18 |
 
-Jobs are independent, so two people can run the notebook at the same time with different `models=[...]` and commit both sets of result files. The notebook also runs on Colab (see its first cell): it keeps the model cache on the VM disk and copies finished results to Google Drive.
+The path we actually used is the notebook. Open [notebooks/run_all.ipynb](notebooks/run_all.ipynb) in Colab (File > Open notebook > GitHub, `khangpt2k6/NLP_CLASS`), pick an A100 runtime and run the cells in order. The setup cell clones the repo and installs the requirements. Each section runs one job list in fresh processes, copies finished results to Google Drive and prints our numbers next to the paper's. An L4 (24 GB) is enough for every model except LLaMA-13B.
 
-## Kaggle (models up to 3B)
-In a notebook with GPU T4 x2 and internet on:
-```
-!git clone https://github.com/khangpt2k6/NLP_CLASS.git
-%cd NLP_CLASS
-!pip install -q -r requirements.txt
-!python -m owlrepro.run --model Qwen/Qwen2.5-1.5B --method wanda --alloc owl --sparsity 0.7 --dtype fp16 --out results/e1/qwen2.5-1.5b_wanda_owl_s70_M5_l0.08.json
-```
-T4 has no fast bf16, so pass `--dtype fp16`. Copy `results/` out of `/kaggle/working` before the session ends.
+Hardware and time: 7B and 8B models peak at 18 to 23 GB of GPU memory, LLaMA-13B needs a 40 GB card. On an A100, Wanda prunes a 7B model in under a minute and SparseGPT in 8 to 11 minutes. The 202 result files in `results/` took 9.5 GPU hours in total. All ten models together need about 105 GB of disk for the Hugging Face cache.
 
-## Status
-- 2026-10-17: 28 unit tests pass (torch 2.11, transformers 5.5). CPU smoke runs of Wanda+OWL and SparseGPT+OWL on SmolLM2-135M work end to end, including C4 calibration, WikiText-2/C4 perplexity, LOD logging and lm-eval 0.4.13 zero-shot.
-- Next: GAIVI account, then check dense LLaMA-7B WikiText-2 perplexity is 5.68 before running r1.
+## Results
+- `results/<group>/*.json`: result files of 202 runs. The E1 runs at 70% with seed 0 and seven of the E2 runs are from a Colab L4, everything else from a Colab A100 (the `env.gpu` field of each file says which).
+- `results/summary.csv`, `results/owl_gain.csv`, `results/blocks.csv`: written by `scripts/collect.py` from those files.
+- `results/notebook/*.csv`: the tables of our second pass, which ran all 237 runs on one A100. Its JSON files are not in the repository. The numbers are the printed outputs of `notebooks/run_all.ipynb`, and `python scripts/notebook_tables.py` extracts them. This is where the LLaMA-13B runs, half of the R2 sweep, the E3 transfer runs and all zero-shot accuracies come from.
+- The report uses the A100 numbers everywhere and shows the L4 runs as a hardware replicate (Appendix E).
 
-## Zero-shot exactly as in Table 4
-Our `--zeroshot` uses lm-eval 0.4, whose prompts and metrics differ from the authors' pipeline, so it will not match Table 4 number for number. For R3, save the pruned model and run the authors' scripts (in their repo, `zero_shot_benchmark/`) in a separate environment with `lm-eval==0.3.0`:
+To rebuild the report from these files:
 ```
-python -m owlrepro.run --model huggyllama/llama-7b --method wanda --alloc owl --sparsity 0.7 --M 5 --lam 0.08 \
-    --save_model ckpt/llama7b_wanda_owl_s70 --out results/r3/llama7b_wanda_owl_s70.json
-git clone https://github.com/luuyin/OWL.git && cd OWL/zero_shot_benchmark
-bash scripts/data_genration/run.sh                                 # writes the request files
-# set model=../../ckpt/llama7b_wanda_owl_s70 in scripts/benchmark/run.sh, then
-bash scripts/benchmark/run.sh && bash scripts/benchmark/eval.sh
+pip install matplotlib
+python report/make_figures.py          # report/figures/*.pdf, report/tables/*.tex, report/numbers.json
+cd report && latexmk -pdf report.tex   # FinalReport_TKP-XGHN.pdf
 ```
-Table 4 does not say whether it uses acc or acc_norm, so keep both.
+
+## Zero-shot evaluation
+`--zeroshot` uses lm-eval 0.4 on the pruned model in memory. The paper used a pipeline built on lm-eval 0.3.0 and does not say whether it reports acc or acc_norm, so we save both. With acc_norm on HellaSwag, ARC and OpenBookQA our means are within 0.7 points of Table 4 for the pruned models. With plain acc they are 1 to 4 points lower. We did not run the authors' own zero-shot scripts.
 
 ## Differences from the original code
 - LLaMA-1 and OPT load the slow tokenizer (`use_fast=False`), as in the original `main.py`. Newer models use the fast one.
@@ -116,6 +99,8 @@ Table 4 does not say whether it uses acc or acc_norm, so keep both.
 - Tokenizers load with `AutoTokenizer`. Model blocks are found for LLaMA, Qwen2, Mistral and OPT.
 - The paper says each block's sparsity stays in [S - lambda, S + lambda]. The code (and our port) min-max scales the outlier ratios to a band of width 2 lambda and then shifts the mean to S, so with a skewed LOD some blocks leave that interval. We keep the code's behaviour and log the per-block targets.
 - WikiText-2 perplexity uses the test split, as in the code (the paper calls it validation).
-- Zero-shot accuracy uses lm-eval-harness 0.4 on the in-memory model. The paper used a pipeline copied from H2O with lm-eval 0.3.0, so absolute accuracies can differ. We report our own dense numbers next to every pruned one.
 - Global, ER and ER-plus are not in the released code. Global uses one threshold on Wanda scores of the dense model (estimated from 20M sampled scores) and prunes each matrix without row balancing. ER-plus keeps the last linear layer of the last block dense.
 - Default dtype is fp16 for LLaMA-1, Llama-2 and OPT (as in the paper) and bf16 for newer models when the GPU supports it.
+
+## Status
+- 2026-12-02: all 237 runs done, final report written. 36 unit tests pass.
