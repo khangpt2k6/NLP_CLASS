@@ -1,0 +1,2 @@
+# CPU check: tiny model, few samples (about 10 minutes, no GPU needed)
+--model HuggingFaceTB/SmolLM2-135M --method wanda --alloc owl --sparsity 0.5 --nsamples 4 --seqlen 256 --eval wikitext2,c4 --max_eval_windows 16 --lod 5 --out results/smoke/test.json
