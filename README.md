@@ -12,8 +12,8 @@ The final report is [report/FinalReport_TKP-XGHN.pdf](report/FinalReport_TKP-XGH
 - [presentation/](presentation/): slides of the project talk
 - [owlrepro/](owlrepro/): our port of OWL, Wanda, SparseGPT and magnitude pruning, the sparsity allocations, the LOD logging and the evaluation
 - [experiments/](experiments/): the job lists, one `python -m owlrepro.run` argument line per run, written by [scripts/make_jobs.py](scripts/make_jobs.py)
-- [scripts/run_jobs.py](scripts/run_jobs.py): runs a job list on the local GPU
-- [notebooks/run_all.ipynb](notebooks/run_all.ipynb): runs every job list on one GPU (Colab or a local PC) and shows each result next to the paper. Committed with the outputs of our full A100 pass
+- [scripts/run_jobs.py](scripts/run_jobs.py): runs a job list on the GPU of the current machine, for example a Colab runtime
+- [notebooks/run_all.ipynb](notebooks/run_all.ipynb): runs every job list on one Colab GPU (we used Colab Pro) and shows each result next to the paper. Committed with the outputs of our full A100 pass
 - [results/](results/): one JSON file per run, plus the tables described under "Results" below
 - [scripts/collect.py](scripts/collect.py), [scripts/notebook_tables.py](scripts/notebook_tables.py): gather results into CSV files
 - [scripts/estimate.py](scripts/estimate.py): rough run time of a job list on a given GPU
@@ -52,7 +52,7 @@ python -m owlrepro.run --model huggyllama/llama-7b --method wanda --alloc owl \
 Each run writes one JSON file with the arguments, library versions, GPU, block sparsities, OWL ratios, perplexities, zero-shot accuracies, run time and peak GPU memory. If the file exists and holds what the job asks for, the run is skipped.
 
 ## Running the experiments
-Every run of the report is one line in a job list. To run a whole list on the local GPU:
+Every run of the report is one line in a job list. To run a whole list on the GPU of the current machine (for example from a Colab terminal):
 ```
 python scripts/run_jobs.py experiments/r1.txt                       # all 18 runs of R1
 python scripts/run_jobs.py experiments/e1.txt --only qwen2.5-0.5b   # only the lines of one model
