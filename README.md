@@ -60,7 +60,7 @@ python scripts/run_jobs.py experiments/r2.txt --dry                 # print the 
 python scripts/run_jobs.py experiments/r1.txt --overwrite           # recompute runs whose result file is already in results/
 python scripts/collect.py                                           # results/*/*.json -> results/summary.csv
 ```
-Finished runs are skipped, so the same command can be repeated after a crash or a Colab disconnect. The repository already holds our result files in `results/`, so without `--overwrite` these lists only rerun the jobs whose file is missing. Use `--overwrite` to recompute our numbers from scratch.
+Finished runs are skipped, so the same command can be repeated after a crash or a Colab disconnect. The repository already holds our result files in `results/`, so without `--overwrite` these lists only rerun the jobs whose file is missing or lacks requested zero-shot results (true for most `r1.txt` lines, whose zero-shot numbers are in the notebook outputs). Use `--overwrite` to recompute our numbers from scratch.
 
 | List | Report | Content | Runs |
 |---|---|---|---|
