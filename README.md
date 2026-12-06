@@ -24,9 +24,9 @@ The final report is [report/FinalReport_TKP-XGHN.pdf](report/FinalReport_TKP-XGH
 ```
 git clone https://github.com/khangpt2k6/NLP_CLASS.git && cd NLP_CLASS
 python -m venv .venv && source .venv/bin/activate      # Windows: .venv\Scripts\activate
-pip install torch --index-url https://download.pytorch.org/whl/cu124   # pick the CUDA build that matches your driver
+pip install torch==2.14.1 --index-url https://download.pytorch.org/whl/cu130   # the build we used; see pytorch.org for other CUDA versions or CPU
 pip install -r requirements.txt
-huggingface-cli login     # only needed for meta-llama/Llama-3.x (request access on each model page first)
+hf auth login             # only needed for meta-llama/Llama-3.x (request access on each model page first)
 python -m pytest tests -q # 36 tests, about 3 minutes on a laptop CPU
 ```
 We ran with Python 3.13, torch 2.14.1, transformers 5.22.1 and lm-eval 0.4.13.
@@ -57,9 +57,10 @@ Every run of the report is one line in a job list. To run a whole list on the lo
 python scripts/run_jobs.py experiments/r1.txt                       # all 18 runs of R1
 python scripts/run_jobs.py experiments/e1.txt --only qwen2.5-0.5b   # only the lines of one model
 python scripts/run_jobs.py experiments/r2.txt --dry                 # print the commands
+python scripts/run_jobs.py experiments/r1.txt --overwrite           # recompute runs whose result file is already in results/
 python scripts/collect.py                                           # results/*/*.json -> results/summary.csv
 ```
-Finished runs are skipped, so the same command can be repeated after a crash or a Colab disconnect.
+Finished runs are skipped, so the same command can be repeated after a crash or a Colab disconnect. The repository already holds our result files in `results/`, so without `--overwrite` these lists only rerun the jobs whose file is missing. Use `--overwrite` to recompute our numbers from scratch.
 
 | List | Report | Content | Runs |
 |---|---|---|---|
